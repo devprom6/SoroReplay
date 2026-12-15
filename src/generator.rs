@@ -124,7 +124,7 @@ mod tests {
     fn generated_test_contains_provenance() {
         let out = generate_test(&sample()).unwrap();
         assert!(out.contains("abcdef1234"), "tx hash cited");
-        assert!(out.contains("increment-bug-repro"), "name used");
+        assert!(out.contains("increment_bug_repro"), "sanitised name used");
         assert!(out.contains("Test SDF Network"), "network cited");
     }
 
