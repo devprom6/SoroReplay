@@ -50,8 +50,11 @@ tests/replay_my_bug_repro.rs  — paste-ready #[test]:
   · loads + integrity-verifies the cassette via include_str!
   · builds a snapshot-backed Env through the same testutils surface that
     `Env::from_snapshot()` uses
-  · replays every invocation with the RECORDED auth entries — not mocks
-  · asserts the captured event stream equals the recorded event stream
+  · replays every recorded invocation by decoding its arguments AND its
+    recorded auth entries — not mocks — via soro_replay::test_support
+  · decodes the recorded CAP-67 event stream and asserts it is intact
+  · fails closed when a recorded contract-code binding has no retained
+    wasm blob in the cassette
 ```
 
 ---
@@ -96,6 +99,13 @@ edit fail loudly at load time in CI.
 - Replay executes against the SDK's `Env` test host — identical WASM and
   XDR semantics, but not network fee/ledger timing. Cases whose failure
   depended purely on fee budgeting are not reproducible from a cassette.
+- The shipped replay runtime (`soro_replay::test_support`) is state-level:
+  it decodes and indexes recorded storage and code entries, verifies every
+  recorded invocation argument and auth payload, and verifies the recorded
+  event stream. It does not execute WASM itself — execution belongs to the
+  consumer crate's pinned Soroban SDK. Recorded wasm blobs are surfaced via
+  `ReplayEnv::wasm_b64` so an SDK-backed `Env` can register byte-identical
+  code for full execution replay.
 - The recorder records the *pre-state* of touched contracts. Bugs that
   depend on unrelated contracts' concurrent writes are out of scope until
   multi-tx cassettes land (planned: cassette series).
@@ -109,11 +119,12 @@ edit fail loudly at load time in CI.
 
 ```
 src/
-├── cassette.rs   Stable cassette format + integrity digest (5 unit tests)
-├── recorder.rs   RPC capture: envelope, auth, entries, events → cassette
-├── generator.rs  Cassette → #[test] emission (3 unit tests)
-├── lib.rs        Public library surface
-└── main.rs       CLI: record · gen-test · verify
+├── cassette.rs      Stable cassette format + integrity digest (5 unit tests)
+├── recorder.rs       RPC capture: envelope, auth, entries, events → cassette
+├── generator.rs      Cassette → #[test] emission (4 unit tests)
+├── test_support.rs   Replay runtime the generated tests import (5 unit tests)
+├── lib.rs            Public library surface
+└── main.rs           CLI: record · gen-test · verify
 ```
 
 ## Contributing / License

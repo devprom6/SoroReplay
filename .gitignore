@@ -1,6 +1,8 @@
 target/
-Cargo.lock
 *.wasm
-cassettes/
 .env
-*.cassette.json
+
+# Scratch recordings a developer makes while experimenting — anything a
+# developer deliberately names and wants replayed in CI must be committed,
+# so only the scratch subdirectory is ignored.
+cassettes/.scratch/
