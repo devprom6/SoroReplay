@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Build, lint, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml') }}
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (zero warnings)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --all
+
+  smoke:
+    name: CLI smoke test
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-smoke-${{ hashFiles('**/Cargo.toml') }}
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: verify rejects a tampered cassette
+        run: |
+          mkdir -p /tmp/sr/cassettes
+          cat > /tmp/sr/cassettes/bad.cassette.json <<'EOF'
+          {
+            "format_version": 1,
+            "name": "tampered",
+            "network_passphrase": "x",
+            "recorded_from_rpc": "x",
+            "ledger_sequence": 1,
+            "ledger_timestamp": 1,
+            "transaction_hash": "x",
+            "contract_ids": [],
+            "contract_code_hashes": [],
+            "entries": [],
+            "invocations": [],
+            "events": [],
+            "cassette_sha256_hex": "0000"
+          }
+          EOF
+          ./target/release/soro-replay verify /tmp/sr/cassettes/bad.cassette.json \
+            && { echo "UNEXPECTED: tampered cassette accepted"; exit 1; } \
+            || echo "Correctly rejected tampered cassette"
+
+      - name: gen-test rejects the same tampered cassette
+        run: |
+          ./target/release/soro-replay gen-test /tmp/sr/cassettes/bad.cassette.json \
+            && { echo "UNEXPECTED: gen-test accepted tampered cassette"; exit 1; } \
+            || echo "Correctly rejected tampered cassette in gen-test"
