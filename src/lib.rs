@@ -12,3 +12,4 @@
 pub mod cassette;
 pub mod generator;
 pub mod recorder;
+pub mod test_support;

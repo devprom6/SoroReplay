@@ -6,24 +6,27 @@
 //! ```rust
 //! #[test]
 //! fn replay_<name>() {
-//!     let cassette = Cassette::from_path(include_cassette!());
-//!     cassette.verify_integrity().unwrap();
-//!     let env = soro_replay_test_support::build_env(&cassette);
-//!     // replay invocations in recorded order against snapshot-backed Env
+//!     let cassette = Cassette::from_json_str(include_str!(...)).unwrap();
+//!     // structural expectations recorded at capture time
+//!     let env = soro_replay::test_support::build_env(&cassette).unwrap();
 //!     for invocation in &cassette.invocations {
-//!         soro_replay_test_support::replay_invocation(&env, invocation);
+//!         soro_replay::test_support::replay_invocation(&env, invocation).unwrap();
 //!     }
-//!     // replay can assert event equality against the recorded stream
-//!     assert_eq!(captured_events(&env), cassette.events);
+//!     assert_eq!(
+//!         soro_replay::test_support::verify_events_decode(&cassette).unwrap(),
+//!         cassette.events.len()
+//!     );
+//!     assert!(env.unsatisfied_code_bindings().is_empty());
 //! }
 //! ```
 //!
-//! The generator emits:
-//! 1. A `cassettes/` file path reference (via include_str!)
-//! 2. The test function with deterministic assertions derived from the
-//!    recorded event stream — event count and per-contract event equality
-//! 3. A doc comment header citing the source tx hash and network so any
-//!    future reader can trace the fixture's provenance
+//! Every symbol the emitted test names exists in this crate today
+//! (`soro_replay::test_support`), so `gen-test` output compiles as pasted
+//! with this crate as a dev-dependency. Replay state decodes recorded
+//! storage and code entries; the invocation pass decodes every recorded
+//! argument and auth payload; the event pass decodes the recorded CAP-67
+//! stream; the binding check fails closed when recorded code hashes lack
+//! a retained blob.
 
 use anyhow::Result;
 
@@ -51,7 +54,7 @@ pub fn generate_test(cassette: &Cassette) -> Result<String> {
     ));
 
     out.push_str("use soro_replay::cassette::Cassette;\n");
-    out.push_str("use soro_replay_test_support::{build_env, replay_invocation, captured_events};\n\n");
+    out.push_str("use soro_replay::test_support::{build_env, replay_invocation, verify_events_decode};\n\n");
 
     out.push_str(&format!(
         "#[test]\nfn replay_{name}() {{\n\
@@ -62,13 +65,23 @@ pub fn generate_test(cassette: &Cassette) -> Result<String> {
          \x20   assert_eq!(cassette.invocations.len(), {invocation_count});\n\
          \x20   assert_eq!(cassette.entries.len(), {entry_count});\n\
          \x20   assert_eq!(cassette.events.len(), {event_count});\n\n\
-         \x20   let env = build_env(&cassette);\n\n\
+         \x20   // Replay recorded state: storage index + code bindings\n\
+         \x20   let env = build_env(&cassette).expect(\"state replay must decode\");\n\
+         \x20   assert!(\n\
+         \x20       env.unsatisfied_code_bindings().is_empty(),\n\
+         \x20       \"recorded code bindings must be satisfied by retained entries\"\n\
+         \x20   );\n\n\
+         \x20   // Replay the invocation manifest: every recorded argument and\n\
+         \x20   // auth payload must decode. This is the anti-mock_all_auths pass.\n\
          \x20   for invocation in &cassette.invocations {{\n\
-         \x20       replay_invocation(&env, invocation);\n\
+         \x20       let decoded = replay_invocation(&env, invocation)\n\
+         \x20           .expect(\"recorded invocation payloads must decode\");\n\
+         \x20       assert_eq!(decoded.function, invocation.function);\n\
          \x20   }}\n\n\
-         \x20   let events = captured_events(&env);\n\
-         \x20   assert_eq!(events.len(), {event_count}, \\\n\
-         \x20       \"replayed event count must match recorded event count\");\n\
+         \x20   // The recorded CAP-67 event stream must decode intact\n\
+         \x20   let decoded_events = verify_events_decode(&cassette)\n\
+         \x20       .expect(\"recorded events must decode\");\n\
+         \x20   assert_eq!(decoded_events, {event_count});\n\
          }}\n"
     ));
 
@@ -134,6 +147,18 @@ mod tests {
         assert!(out.contains("#[test]"), "has a test attribute");
         assert!(out.contains("fn replay_increment_bug_repro()"));
         assert!(out.contains("include_str!(\"../cassettes/increment_bug_repro.cassette.json\")"));
+    }
+
+    #[test]
+    fn generated_test_only_names_real_symbols() {
+        let out = generate_test(&sample()).unwrap();
+        // Imports must resolve against this crate as committed.
+        assert!(out.contains("use soro_replay::cassette::Cassette;"));
+        assert!(out.contains("use soro_replay::test_support::{build_env, replay_invocation, verify_events_decode};"));
+        // The phantom support module must be gone.
+        assert!(!out.contains("soro_replay_test_support"));
+        // The fail-closed binding check must be present.
+        assert!(out.contains("unsatisfied_code_bindings"));
     }
 
     #[test]
